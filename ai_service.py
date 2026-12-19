@@ -118,7 +118,7 @@ def _extract_audio_sync(video_bytes: bytes) -> str | None:
             os.remove(v_path)
 
 async def _transcribe_audio(video_bytes: bytes) -> str:
-    """Распознает голос из видео через Whisper в Polza.ai."""
+    """Распознает голос из видео через Polza.ai."""
     a_path = await asyncio.to_thread(_extract_audio_sync, video_bytes)
     if not a_path:
         return "(Звук на видео отсутствует или неразборчив)"
@@ -127,17 +127,18 @@ async def _transcribe_audio(video_bytes: bytes) -> str:
         with open(a_path, "rb") as audio_file:
             transcript = await client.audio.transcriptions.create(
                 model=AUDIO_MODEL,
-                file=audio_file,
+                file=("audio.mp3", audio_file, "audio/mpeg"),
                 language="ru"
             )
         text = transcript.text.strip()
         return text if text else "(Речь не обнаружена, только фоновый шум)"
     except Exception as e:
-        logger.warning(f"Ошибка транскрибации аудио: {e}")
+        logger.error(f"Ошибка транскрибации аудио ({AUDIO_MODEL}): {e}", exc_info=True)
         return "(Не удалось распознать аудиодорожку)"
     finally:
         if os.path.exists(a_path):
             os.remove(a_path)
+
 
 async def analyze_video_with_astra(video_bytes: bytes, mode: str) -> tuple[bool, str]:
     mode_cfg = MODES[mode]
