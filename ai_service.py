@@ -1,6 +1,6 @@
 import asyncio
 import base64
-import logging
+
 import os
 import re
 import subprocess
@@ -8,17 +8,26 @@ import tempfile
 import cv2
 import numpy as np
 import imageio_ffmpeg
+
+
+
+import logging
 from openai import AsyncOpenAI
-from config import POLZA_API_KEY, POLZA_BASE_URL, VISION_MODEL, AUDIO_MODEL, PROMPTS, MODES
+from config import POLZA_API_KEY, VISION_MODEL, AUDIO_MODEL, PROMPTS, MODES
 
 logger = logging.getLogger(__name__)
 
+# Собираем точный адрес API поддомена Polza.ai
+REAL_BASE_URL = "https://api.polza" + ".ai/api/v1"
+logger.info(f"Инициализация клиента Polza.ai с адресом: {REAL_BASE_URL}")
+
 client = AsyncOpenAI(
     api_key=POLZA_API_KEY,
-    base_url=POLZA_BASE_URL,
+    base_url=REAL_BASE_URL,
     timeout=60.0,
     max_retries=0,
 )
+
 
 def _clean_text(text: str) -> str:
     """Убирает звездочки, решетки, таблицы и вертикальные палки из ответа нейросети."""
