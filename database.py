@@ -1,5 +1,5 @@
-import aiosqlite
 import os
+import aiosqlite
 
 os.makedirs("data", exist_ok=True)
 DB_PATH = os.path.join("data", "bot_database.db")
@@ -10,7 +10,7 @@ async def init_db():
             CREATE TABLE IF NOT EXISTS users (
                 user_id INTEGER PRIMARY KEY,
                 username TEXT,
-                balance INTEGER DEFAULT 0,
+                balance_stars INTEGER DEFAULT 0,
                 referrer_id INTEGER,
                 referrals_count INTEGER DEFAULT 0,
                 total_spent_stars INTEGER DEFAULT 0,
@@ -21,12 +21,10 @@ async def init_db():
         """)
         await db.commit()
 
-
 async def add_user(user_id: int, username: str | None, referrer_id: int | None = None):
     async with aiosqlite.connect(DB_PATH) as db:
         cursor = await db.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,))
-        exists = await cursor.fetchone()
-        if not exists:
+        if not await cursor.fetchone():
             if referrer_id == user_id:
                 referrer_id = None
             await db.execute(
@@ -39,9 +37,6 @@ async def add_user(user_id: int, username: str | None, referrer_id: int | None =
                     (referrer_id,)
                 )
             await db.commit()
-            return True
-        return False
-
 
 async def get_user(user_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
@@ -49,17 +44,15 @@ async def get_user(user_id: int):
         cursor = await db.execute("SELECT * FROM users WHERE user_id = ?", (user_id,))
         return await cursor.fetchone()
 
-
-async def update_balance(user_id: int, amount: int):
+async def update_balance(user_id: int, stars_delta: int):
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
-            "UPDATE users SET balance = MAX(0, balance + ?) WHERE user_id = ?",
-            (amount, user_id)
+            "UPDATE users SET balance_stars = MAX(0, balance_stars + ?) WHERE user_id = ?",
+            (stars_delta, user_id)
         )
         await db.commit()
 
-
-async def record_purchase(user_id: int, stars: int, requests_added: int):
+async def record_purchase(user_id: int, stars_paid: int, bonus_ref_stars: int):
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
         cursor = await db.execute("SELECT total_spent_stars, referrer_id FROM users WHERE user_id = ?", (user_id,))
@@ -68,22 +61,20 @@ async def record_purchase(user_id: int, stars: int, requests_added: int):
         is_first_purchase = (user["total_spent_stars"] == 0) if user else False
 
         await db.execute(
-            "UPDATE users SET balance = balance + ?, total_spent_stars = total_spent_stars + ? WHERE user_id = ?",
-            (requests_added, stars, user_id)
+            "UPDATE users SET balance_stars = balance_stars + ?, total_spent_stars = total_spent_stars + ? WHERE user_id = ?",
+            (stars_paid, stars_paid, user_id)
         )
 
-        # Начисляем бонус +1 запрос рефереру при первой оплате друга
         referrer_bonus_given = None
         if is_first_purchase and user and user["referrer_id"]:
             referrer_bonus_given = user["referrer_id"]
             await db.execute(
-                "UPDATE users SET balance = balance + 1 WHERE user_id = ?",
-                (referrer_bonus_given,)
+                "UPDATE users SET balance_stars = balance_stars + ? WHERE user_id = ?",
+                (bonus_ref_stars, referrer_bonus_given)
             )
 
         await db.commit()
         return referrer_bonus_given
-
 
 async def increment_usage(user_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
@@ -93,20 +84,16 @@ async def increment_usage(user_id: int):
         )
         await db.commit()
 
-
 async def get_stats():
     async with aiosqlite.connect(DB_PATH) as db:
         cursor = await db.execute("""
             SELECT 
                 COUNT(*) as total_users,
-                COALESCE(SUM(total_stars), 0) as stars,
-                COALESCE(SUM(total_req), 0) as requests
-            FROM (
-                SELECT total_spent_stars as total_stars, total_requests as total_req FROM users
-            )
+                COALESCE(SUM(total_spent_stars), 0) as stars,
+                COALESCE(SUM(total_requests), 0) as requests
+            FROM users
         """)
         return await cursor.fetchone()
-
 
 async def get_all_user_ids():
     async with aiosqlite.connect(DB_PATH) as db:
