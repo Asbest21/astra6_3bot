@@ -7,6 +7,7 @@ BOT_TOKEN = os.getenv("BOT_TOKEN")
 POLZA_API_KEY = os.getenv("POLZA_API_KEY")
 POLZA_BASE_URL = "https://polza.ai"
 
+
 VISION_MODEL = "openai/gpt-6.3-astra"
 AUDIO_MODEL = "openai/whisper-1"
 
