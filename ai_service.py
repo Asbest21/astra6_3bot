@@ -1,17 +1,22 @@
+import asyncio
 import base64
-import tempfile
+import logging
 import os
+import tempfile
 import cv2
 from openai import AsyncOpenAI
 from config import POLZA_API_KEY, POLZA_BASE_URL, MODEL_NAME, PROMPTS
 
+logger = logging.getLogger(__name__)
+
 client = AsyncOpenAI(
     api_key=POLZA_API_KEY,
     base_url=POLZA_BASE_URL,
+    timeout=60.0,  # Жесткий лимит ожидания ответа от Polza.ai — 60 секунд
 )
 
-def extract_frames_from_video(video_bytes: bytes, max_frames: int = 24) -> list[str]:
-    """Извлекает до max_frames равномерных кадров из видео и кодирует их в JPEG base64."""
+def _extract_frames_sync(video_bytes: bytes, max_frames: int = 14) -> list[str]:
+    """Быстрое последовательное извлечение кадров без перемотки (grab)."""
     with tempfile.NamedTemporaryFile(delete=False, suffix=".mp4") as tmp:
         tmp.write(video_bytes)
         tmp_path = tmp.name
@@ -21,26 +26,29 @@ def extract_frames_from_video(video_bytes: bytes, max_frames: int = 24) -> list[
         cap = cv2.VideoCapture(tmp_path)
         total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
         if total_frames <= 0:
-            return []
+            total_frames = 300  # Запасное значение, если метаданные видео повреждены
 
         step = max(1, total_frames // max_frames)
-        current_frame = 0
+        frame_idx = 0
 
         while len(frames_b64) < max_frames:
-            cap.set(cv2.CAP_PROP_POS_FRAMES, current_frame)
-            ret, frame = cap.read()
-            if not ret:
+            # grab() просто перелистывает кадр без тяжелого декодирования
+            grabbed = cap.grab()
+            if not grabbed:
                 break
 
-            # Уменьшаем разрешение для быстрой отправки и экономии токенов (ширина до 640px)
-            h, w = frame.shape[:2]
-            if w > 640:
-                new_h = int(h * (640 / w))
-                frame = cv2.resize(frame, (640, new_h))
+            if frame_idx % step == 0:
+                ret, frame = cap.retrieve()
+                if ret and frame is not None:
+                    h, w = frame.shape[:2]
+                    if w > 512:
+                        new_h = int(h * (512 / w))
+                        frame = cv2.resize(frame, (512, new_h))
 
-            _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            frames_b64.append(base64.b64encode(buffer).decode("utf-8"))
-            current_frame += step
+                    _, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
+                    frames_b64.append(base64.b64encode(buffer).decode("utf-8"))
+
+            frame_idx += 1
 
         cap.release()
     finally:
@@ -51,14 +59,15 @@ def extract_frames_from_video(video_bytes: bytes, max_frames: int = 24) -> list[
 
 
 async def analyze_video_with_astra(video_bytes: bytes, mode: str) -> tuple[bool, str]:
-    """
-    Нарезает видео на последовательность кадров и отправляет в GPT-6.3 Astra через Polza.ai.
-    """
+    """Асинхронная нарезка видео и отправка в GPT-6.3 Astra с логированием этапов."""
     system_prompt = PROMPTS.get(mode, PROMPTS["lie_detector"])
-    frames_b64 = extract_frames_from_video(video_bytes, max_frames=24)
+
+    logger.info("Начинаю нарезку видео на кадры...")
+    frames_b64 = await asyncio.to_thread(_extract_frames_sync, video_bytes, 14)
+    logger.info(f"Извлечено кадров: {len(frames_b64)}. Отправляю запрос в Polza.ai...")
 
     if not frames_b64:
-        return False, "⚠️ Не удалось прочитать кадры из видеофайла. Попробуйте отправить другое видео."
+        return False, "⚠️ Не удалось прочитать кадры из видеофайла. Попробуйте отправить другое видео или кружок."
 
     user_content = [
         {
@@ -85,10 +94,11 @@ async def analyze_video_with_astra(video_bytes: bytes, mode: str) -> tuple[bool,
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_content}
             ],
-            max_tokens=900,
+            max_tokens=800,
             temperature=0.3
         )
 
+        logger.info("Ответ от Polza.ai успешно получен!")
         result_text = response.choices[0].message.content.strip()
 
         if result_text.startswith("BAD_VIDEO"):
@@ -102,7 +112,8 @@ async def analyze_video_with_astra(video_bytes: bytes, mode: str) -> tuple[bool,
         return True, result_text
 
     except Exception as e:
-        return False, f"❌ Ошибка при обращении к нейросети Astra 6.3: `{str(e)}`\nПопытка не списана."
+        logger.error(f"Ошибка при запросе к Polza.ai: {e}")
+        return False, f"❌ Ошибка или превышено время ожидания ответа от Astra 6.3: `{str(e)}`\nПопытка не списана."
 
 
     except Exception as e:
