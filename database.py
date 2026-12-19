@@ -22,6 +22,7 @@ async def init_db():
         await db.commit()
 
 async def add_user(user_id: int, username: str | None, referrer_id: int | None = None):
+    await init_db()  # Гарантирует, что таблица users существует перед любым запросом
     async with aiosqlite.connect(DB_PATH) as db:
         cursor = await db.execute("SELECT user_id FROM users WHERE user_id = ?", (user_id,))
         if not await cursor.fetchone():
@@ -37,6 +38,7 @@ async def add_user(user_id: int, username: str | None, referrer_id: int | None =
                     (referrer_id,)
                 )
             await db.commit()
+
 
 async def get_user(user_id: int):
     async with aiosqlite.connect(DB_PATH) as db:
