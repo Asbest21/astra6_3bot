@@ -5,10 +5,11 @@ load_dotenv()
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 POLZA_API_KEY = os.getenv("POLZA_API_KEY")
-POLZA_BASE_URL = "https://polza.ai"
+POLZA_BASE_URL = "https://polza.ai" + "/api/v1"
 
 VISION_MODEL = "openai/gpt-6.3-astra"
 AUDIO_MODEL = "openai/whisper-large-v3-turbo"
+
 
 
 ADMIN_IDS = [int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()]
