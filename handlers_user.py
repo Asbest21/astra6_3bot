@@ -129,7 +129,7 @@ async def select_mode(callback: CallbackQuery, state: FSMContext):
 @router.message(AnalyzeState.waiting_for_video, F.video | F.video_note)
 async def process_video(message: Message, state: FSMContext, bot: Bot):
     user = await get_user(message.from_user.id)
-    if user["balance"] <= 0:
+    if not user or user["balance"] <= 0:
         await state.clear()
         await message.answer("🔒 На балансе закончились запросы.", reply_markup=buy_kb())
         return
@@ -148,22 +148,40 @@ async def process_video(message: Message, state: FSMContext, bot: Bot):
     if media.file_size and media.file_size > MAX_FILE_SIZE_MB * 1024 * 1024:
         await message.answer(
             f"📦 **Файл слишком тяжелый!** Максимальный размер — {MAX_FILE_SIZE_MB} МБ. Сожмите видео и отправьте снова.",
-            reply_markup=cancel_kb()
+            reply_markup=cancel_kb(),
+            parse_mode="Markdown"
         )
         return
 
     data = await state.get_data()
     mode = data.get("mode", "lie_detector")
 
-    wait_msg = await message.answer("⏳ **Загружаю видео в Astra 6.3 и провожу нейросетевой анализ...**\nЭто займет 10–25 секунд.", parse_mode="Markdown")
+    wait_msg = await message.answer(
+        "⏳ **Загружаю видео в Astra 6.3 и провожу нейросетевой анализ...**\nЭто займет 10–25 секунд.",
+        parse_mode="Markdown"
+    )
 
-    file = await bot.get_file(media.file_id)
-    file_io = await bot.download_file(file.file_path)
-    video_bytes = file_io.read()
+    try:
+        file = await bot.get_file(media.file_id)
+        file_io = await bot.download_file(file.file_path)
+        video_bytes = file_io.read()
+    except Exception as e:
+        try:
+            await wait_msg.delete()
+        except Exception:
+            pass
+        await message.answer(
+            f"❌ Не удалось скачать видео с серверов Telegram: {e}\nПопробуйте отправить ролик заново.",
+            reply_markup=cancel_kb()
+        )
+        return
 
     success, result_text = await analyze_video_with_astra(video_bytes, mode)
 
-    await wait_msg.delete()
+    try:
+        await wait_msg.delete()
+    except Exception:
+        pass
 
     if success:
         await update_balance(message.from_user.id, -1)
@@ -171,14 +189,26 @@ async def process_video(message: Message, state: FSMContext, bot: Bot):
         await state.clear()
         updated_user = await get_user(message.from_user.id)
         is_admin = message.from_user.id in ADMIN_IDS
-        await message.answer(
-            f"{result_text}\n\n💳 Осталось запросов: `{updated_user['balance']}`",
-            reply_markup=main_menu_kb(is_admin),
-            parse_mode="Markdown"
-        )
+        final_text = f"{result_text}\n\n💳 Осталось запросов: {updated_user['balance']}"
+
+        try:
+            await message.answer(
+                final_text,
+                reply_markup=main_menu_kb(is_admin),
+                parse_mode="Markdown"
+            )
+        except Exception:
+            # Если нейросеть сгенерировала символы, ломающие Markdown — отправляем чистым текстом
+            await message.answer(
+                final_text,
+                reply_markup=main_menu_kb(is_admin)
+            )
     else:
-        # Если видео плохое, попытку не списываем и оставляем пользователя в режиме ожидания нового видео
-        await message.answer(result_text, reply_markup=cancel_kb(), parse_mode="Markdown")
+        try:
+            await message.answer(result_text, reply_markup=cancel_kb(), parse_mode="Markdown")
+        except Exception:
+            await message.answer(result_text, reply_markup=cancel_kb())
+
 
 
 @router.message(AnalyzeState.waiting_for_video)
