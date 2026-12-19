@@ -10,7 +10,7 @@ import handlers_admin
 logging.basicConfig(level=logging.INFO)
 
 async def main():
-    await init_db()
+    await init_db()  # <-- Эта строка создает таблицу users при запуске бота
     bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
 
